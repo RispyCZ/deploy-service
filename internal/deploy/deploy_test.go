@@ -279,3 +279,133 @@ func TestDeployContainerSettings(t *testing.T) {
 		}
 	})
 }
+
+// deployed returns a deployer whose web service already runs webImage.
+func deployed(t *testing.T) (*Deployer, *fakeDocker) {
+	t.Helper()
+	docker := &fakeDocker{}
+	d := &Deployer{Docker: docker, Watch: time.Second}
+	if err := d.Deploy(t.Context(), web, webImage); err != nil {
+		t.Fatal(err)
+	}
+	docker.calls, docker.pulls = nil, nil
+	return d, docker
+}
+
+func TestRedeployKeepsImageAndAppliesEnvironment(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, docker := deployed(t)
+		changed := web
+		changed.Environment = []string{"A=2"}
+		if err := d.Deploy(t.Context(), changed, ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := docker.state(); got != "web=new2:true" {
+			t.Fatalf("containers %q", got)
+		}
+		c := docker.containers[0].config
+		if c.Image != webImage || len(c.Env) != 1 || c.Env[0] != "A=2" {
+			t.Errorf("image %q, env %v", c.Image, c.Env)
+		}
+	})
+}
+
+func TestRedeployUnchangedDoesNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, docker := deployed(t)
+		if err := d.Deploy(t.Context(), web, ""); err != nil {
+			t.Fatal(err)
+		}
+		if len(docker.calls) != 0 || len(docker.pulls) != 0 {
+			t.Errorf("calls %v, pulls %v", docker.calls, docker.pulls)
+		}
+	})
+}
+
+func TestRedeployStartsStoppedContainer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, docker := deployed(t)
+		docker.containers[0].running = false
+		if err := d.Deploy(t.Context(), web, ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := docker.state(); got != "web=new2:true" {
+			t.Errorf("containers %q", got)
+		}
+		if got := docker.containers[0].config.Image; got != webImage {
+			t.Errorf("image %q", got)
+		}
+	})
+}
+
+func TestRedeployWithoutContainer(t *testing.T) {
+	docker := &fakeDocker{}
+	err := (&Deployer{Docker: docker}).Deploy(t.Context(), web, "")
+	if err == nil || !strings.Contains(err.Error(), "needs a first push") {
+		t.Errorf("err = %v", err)
+	}
+	if len(docker.pulls) != 0 {
+		t.Errorf("pulled %v", docker.pulls)
+	}
+}
+
+func TestRedeployOtherRepository(t *testing.T) {
+	for _, image := range []string{"reg.azurecr.io/other:latest", "other.azurecr.io/app:latest"} {
+		t.Run(image, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				d, docker := deployed(t)
+				moved := web
+				moved.Image = image
+				err := d.Deploy(t.Context(), moved, "")
+				if err == nil || !strings.Contains(err.Error(), "wait for a push") {
+					t.Errorf("err = %v", err)
+				}
+				if got := docker.state(); got != "web=new1:true" {
+					t.Errorf("containers %q", got)
+				}
+			})
+		})
+	}
+}
+
+// A "-previous" container next to a stopped one can mean an interrupted deploy
+// or a failed cleanup. Either way the redeploy must not go back to its image.
+func TestRedeployWithLeftoverPrevious(t *testing.T) {
+	previousImage := "reg.azurecr.io/app@sha256:" + strings.Repeat("b", 64)
+	container := func(id, name, image string) *fakeContainer {
+		c := owned(id, name, "web", false)
+		c.config.Image = image
+		return c
+	}
+	tests := []struct {
+		name       string
+		containers []*fakeContainer
+		startErr   error
+		want       string
+		wantImage  string
+	}{
+		{"current stopped", []*fakeContainer{container("old", "web-previous", previousImage), container("cur", "web", webImage)},
+			nil, "web=new1:true", webImage},
+		{"current stopped and does not start", []*fakeContainer{container("old", "web-previous", previousImage), container("cur", "web", webImage)},
+			errors.New("boom"), "web=old:true", previousImage},
+		{"current missing", []*fakeContainer{container("old", "web-previous", previousImage)},
+			nil, "web=new1:true", previousImage},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				docker := &fakeDocker{containers: tt.containers, startErr: tt.startErr}
+				err := (&Deployer{Docker: docker, Watch: time.Second}).Deploy(t.Context(), web, "")
+				if (err != nil) != (tt.startErr != nil) {
+					t.Errorf("err = %v", err)
+				}
+				if got := docker.state(); got != tt.want {
+					t.Fatalf("containers %q, want %q", got, tt.want)
+				}
+				if got := docker.containers[0].config.Image; got != tt.wantImage {
+					t.Errorf("image %q, want %q", got, tt.wantImage)
+				}
+			})
+		})
+	}
+}

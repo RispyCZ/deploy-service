@@ -17,7 +17,7 @@ func load(t *testing.T, yaml string) (*Config, error) {
 }
 
 func TestSampleConfigLoads(t *testing.T) {
-	cfg, err := Load("../../config.yaml")
+	cfg, err := Load("../../config/config.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

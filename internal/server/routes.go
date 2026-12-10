@@ -4,12 +4,11 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 
 	"github.com/opencontainers/go-digest"
-
-	"github.com/RispyCZ/deploy-service/internal/config"
 )
 
 const maxBody = 64 << 10
@@ -29,9 +28,9 @@ type webhookEvent struct {
 	} `json:"request"`
 }
 
-// NewHandler serves the webhook and health endpoints. enqueue must not block.
-func NewHandler(cfg *config.Config, secret string, enqueue func(s config.Service, image string)) http.Handler {
-	want := sha256.Sum256([]byte("Bearer " + secret))
+// NewHandler serves the webhook, redeploy and health endpoints.
+func NewHandler(o Options) http.Handler {
+	want := sha256.Sum256([]byte("Bearer " + o.Secret))
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -56,7 +55,7 @@ func NewHandler(cfg *config.Config, secret string, enqueue func(s config.Service
 			w.WriteHeader(http.StatusAccepted)
 			return
 		}
-		services := cfg.Match(ev.Request.Host, ev.Target.Repository, ev.Target.Tag)
+		services := o.Config().Match(ev.Request.Host, ev.Target.Repository, ev.Target.Tag)
 		if len(services) == 0 {
 			log.Info("push matches no service")
 			w.WriteHeader(http.StatusAccepted)
@@ -69,9 +68,38 @@ func NewHandler(cfg *config.Config, secret string, enqueue func(s config.Service
 		for _, s := range services {
 			host, repo, _, _ := s.ImageParts() // validated by config.Load
 			log.Info("deploy queued", "service", s.Name, "digest", ev.Target.Digest)
-			enqueue(s, host+"/"+repo+"@"+ev.Target.Digest)
+			o.Enqueue(s, host+"/"+repo+"@"+ev.Target.Digest)
 		}
 		w.WriteHeader(http.StatusAccepted)
 	})
+	if len(o.AllowedIPs) > 0 {
+		mux.HandleFunc("GET /-/redeploy/{service}", o.redeploy)
+	}
 	return mux
+}
+
+// redeploy applies the edited config to one service.
+func (o Options) redeploy(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("service")
+	ip, err := clientIP(r, o.TrustedProxies)
+	if err != nil || !contains(o.AllowedIPs, ip) {
+		slog.Warn("redeploy rejected: IP not allowed", "service", name, "ip", ip, "remote", r.RemoteAddr, "error", err)
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	cfg, err := o.Reload()
+	if err != nil {
+		slog.Error("redeploy rejected: invalid config", "service", name, "ip", ip, "error", err)
+		http.Error(w, "invalid config: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	s, ok := cfg.Service(name)
+	if !ok {
+		http.Error(w, "no such service in the config", http.StatusNotFound)
+		return
+	}
+	slog.Info("redeploy queued", "service", name, "ip", ip)
+	o.Enqueue(s, "")
+	w.WriteHeader(http.StatusAccepted)
+	fmt.Fprintf(w, "redeploy of %s queued, see the log for the result\n", name)
 }

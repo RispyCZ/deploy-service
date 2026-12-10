@@ -12,39 +12,50 @@ type Queue struct {
 	deploy func(config.Service, string)
 
 	mu      sync.Mutex
-	pending map[string]*string // key present: worker running; value: next image
+	pending map[string]*job // key present: worker running; value: next deploy
 	wg      sync.WaitGroup
 }
 
-func NewQueue(deploy func(config.Service, string)) *Queue {
-	return &Queue{deploy: deploy, pending: map[string]*string{}}
+type job struct {
+	service config.Service
+	image   string // empty: keep the current image
 }
 
+func NewQueue(deploy func(config.Service, string)) *Queue {
+	return &Queue{deploy: deploy, pending: map[string]*job{}}
+}
+
+// Enqueue deploys image, or the service's current image if it is empty. An
+// empty image does not replace one that is already waiting.
 func (q *Queue) Enqueue(s config.Service, image string) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if _, running := q.pending[s.Name]; running {
-		q.pending[s.Name] = &image
+	waiting, running := q.pending[s.Name]
+	if running {
+		if image == "" && waiting != nil {
+			image = waiting.image
+		}
+		q.pending[s.Name] = &job{s, image}
 		return
 	}
 	q.pending[s.Name] = nil
-	q.wg.Go(func() { q.work(s, image) })
+	q.wg.Go(func() { q.work(job{s, image}) })
 }
 
-func (q *Queue) work(s config.Service, image string) {
+func (q *Queue) work(j job) {
 	for {
-		q.deploy(s, image)
+		q.deploy(j.service, j.image)
 
 		q.mu.Lock()
-		next := q.pending[s.Name]
+		next := q.pending[j.service.Name]
 		if next == nil {
-			delete(q.pending, s.Name)
+			delete(q.pending, j.service.Name)
 			q.mu.Unlock()
 			return
 		}
-		q.pending[s.Name] = nil
+		q.pending[j.service.Name] = nil
 		q.mu.Unlock()
-		image = *next
+		j = *next
 	}
 }
 

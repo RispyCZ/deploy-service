@@ -10,6 +10,9 @@ services:
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:?set it in .env}
       REGISTRY_USERNAME: ${REGISTRY_USERNAME:-}
       REGISTRY_PASSWORD: ${REGISTRY_PASSWORD:-}
+      REDEPLOY_ALLOWED_IPS: ${REDEPLOY_ALLOWED_IPS:-}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      CONFIG_PATH: /config/config.yaml
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - ./config.yaml:/config.yaml:ro
+      - ./config:/config:ro # the directory, so that edits to the file are seen

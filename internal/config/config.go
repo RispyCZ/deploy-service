@@ -123,6 +123,16 @@ func (s Service) PortBindings() (network.PortSet, network.PortMap, error) {
 	return exposed, bindings, nil
 }
 
+// Service returns the service with the given name.
+func (c *Config) Service(name string) (Service, bool) {
+	for _, s := range c.Services {
+		if s.Name == name {
+			return s, true
+		}
+	}
+	return Service{}, false
+}
+
 // Match returns the services a pushed tag should be deployed to.
 func (c *Config) Match(host, repo, tag string) []Service {
 	// Cosign stores signatures as "sha256-<digest>.sig" tags next to the image.

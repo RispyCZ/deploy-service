@@ -3,6 +3,7 @@ package deploy
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/moby/moby/api/pkg/authconfig"
 	"github.com/moby/moby/api/types/registry"
@@ -15,6 +16,7 @@ import (
 type Client struct {
 	*client.Client
 	registryAuth string
+	registry     string // the only one the login is for; empty without a login
 }
 
 // NewClient connects to the Docker host from the environment. Leave username
@@ -28,7 +30,29 @@ func NewClient(cfg *config.Config, username, password string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{docker, auth}, nil
+	c := &Client{Client: docker, registryAuth: auth}
+	if auth != "" {
+		c.registry, _, _, _ = cfg.Services[0].ImageParts() // all the same, checked by registryAuth
+	}
+	return c, nil
+}
+
+// CheckConfig rejects a reloaded config that would send the registry login to
+// a registry it was not given for.
+func (c *Client) CheckConfig(cfg *config.Config) error {
+	if c.registry == "" {
+		return nil
+	}
+	for _, s := range cfg.Services {
+		host, _, _, err := s.ImageParts()
+		if err != nil {
+			return err
+		}
+		if host != c.registry {
+			return fmt.Errorf("service %q uses registry %s, but the registry login is for %s; restart deploy-service to change registry", s.Name, host, c.registry)
+		}
+	}
+	return nil
 }
 
 func (c *Client) Pull(ctx context.Context, image string) error {

@@ -6,6 +6,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -34,7 +35,16 @@ func run() error {
 	if secret == "" {
 		return errors.New("WEBHOOK_SECRET is not set")
 	}
-	cfg, err := config.Load(cmp.Or(os.Getenv("CONFIG_PATH"), "config.yaml"))
+	allowedIPs, err := server.ParsePrefixes(os.Getenv("REDEPLOY_ALLOWED_IPS"))
+	if err != nil {
+		return fmt.Errorf("REDEPLOY_ALLOWED_IPS: %w", err)
+	}
+	trustedProxies, err := server.ParsePrefixes(os.Getenv("TRUSTED_PROXIES"))
+	if err != nil {
+		return fmt.Errorf("TRUSTED_PROXIES: %w", err)
+	}
+	configPath := cmp.Or(os.Getenv("CONFIG_PATH"), "config.yaml")
+	cfg, err := config.Load(configPath)
 	if err != nil {
 		return err
 	}
@@ -43,12 +53,13 @@ func run() error {
 		return err
 	}
 	defer docker.Close()
+	store := config.NewStore(configPath, cfg, docker.CheckConfig)
 
 	deployer := &deploy.Deployer{Docker: docker, Watch: watchTime}
 	queue := deploy.NewQueue(func(s config.Service, image string) {
 		ctx, cancel := context.WithTimeout(context.Background(), deployTimeout)
 		defer cancel()
-		log := slog.With("service", s.Name, "image", image)
+		log := slog.With("service", s.Name, "image", cmp.Or(image, "current"))
 		log.Info("deploy started")
 		if err := deployer.Deploy(ctx, s, image); err != nil {
 			log.Error("deploy failed", "error", err)
@@ -57,7 +68,14 @@ func run() error {
 		log.Info("deploy finished")
 	})
 
-	srv := server.New(cmp.Or(os.Getenv("LISTEN_ADDR"), ":8000"), cfg, secret, queue.Enqueue)
+	srv := server.New(cmp.Or(os.Getenv("LISTEN_ADDR"), ":8000"), server.Options{
+		Config:         store.Current,
+		Reload:         store.Reload,
+		Secret:         secret,
+		Enqueue:        queue.Enqueue,
+		AllowedIPs:     allowedIPs,
+		TrustedProxies: trustedProxies,
+	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
