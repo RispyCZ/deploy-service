@@ -367,3 +367,45 @@ func TestRedeployOtherRepository(t *testing.T) {
 		})
 	}
 }
+
+// A "-previous" container next to a stopped one can mean an interrupted deploy
+// or a failed cleanup. Either way the redeploy must not go back to its image.
+func TestRedeployWithLeftoverPrevious(t *testing.T) {
+	previousImage := "reg.azurecr.io/app@sha256:" + strings.Repeat("b", 64)
+	container := func(id, name, image string) *fakeContainer {
+		c := owned(id, name, "web", false)
+		c.config.Image = image
+		return c
+	}
+	tests := []struct {
+		name       string
+		containers []*fakeContainer
+		startErr   error
+		want       string
+		wantImage  string
+	}{
+		{"current stopped", []*fakeContainer{container("old", "web-previous", previousImage), container("cur", "web", webImage)},
+			nil, "web=new1:true", webImage},
+		{"current stopped and does not start", []*fakeContainer{container("old", "web-previous", previousImage), container("cur", "web", webImage)},
+			errors.New("boom"), "web=old:true", previousImage},
+		{"current missing", []*fakeContainer{container("old", "web-previous", previousImage)},
+			nil, "web=new1:true", previousImage},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				docker := &fakeDocker{containers: tt.containers, startErr: tt.startErr}
+				err := (&Deployer{Docker: docker, Watch: time.Second}).Deploy(t.Context(), web, "")
+				if (err != nil) != (tt.startErr != nil) {
+					t.Errorf("err = %v", err)
+				}
+				if got := docker.state(); got != tt.want {
+					t.Fatalf("containers %q, want %q", got, tt.want)
+				}
+				if got := docker.containers[0].config.Image; got != tt.wantImage {
+					t.Errorf("image %q, want %q", got, tt.wantImage)
+				}
+			})
+		})
+	}
+}

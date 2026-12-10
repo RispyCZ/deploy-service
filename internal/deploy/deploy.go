@@ -47,6 +47,19 @@ type Deployer struct {
 // container does not stay up, the old one is put back. An empty image keeps the
 // one the current container uses, to apply changed settings without a push.
 func (d *Deployer) Deploy(ctx context.Context, s config.Service, image string) error {
+	if image == "" {
+		// Read it before recover, which may remove the current container in
+		// favour of the previous one.
+		current, err := d.inspectOwned(ctx, s, s.Name)
+		if err != nil {
+			return err
+		}
+		if current != nil {
+			if image, err = currentImage(s, current); err != nil {
+				return err
+			}
+		}
+	}
 	if err := d.recover(ctx, s); err != nil {
 		return fmt.Errorf("recover interrupted deploy: %w", err)
 	}
@@ -54,7 +67,7 @@ func (d *Deployer) Deploy(ctx context.Context, s config.Service, image string) e
 	if err != nil {
 		return err
 	}
-	if image == "" {
+	if image == "" { // recover may have restored a container
 		if image, err = currentImage(s, old); err != nil {
 			return err
 		}

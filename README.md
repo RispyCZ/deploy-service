@@ -58,7 +58,7 @@ curl https://deploy.example.com/-/redeploy/service1
 ```
 
 This recreates `service1` with the new settings and the image it already runs.
-Nothing happens if its settings have not changed. Other edited services change on
+Nothing happens if it is running and its settings have not changed. Other edited services change on
 their next push or redeploy call.
 
 | Reply | |
@@ -70,6 +70,8 @@ their next push or redeploy call.
 
 - A service that was never deployed, or whose `image` now names another
   repository, has to wait for a push.
+- Without Compose, mount the directory that holds `config.yaml` and set
+  `CONFIG_PATH`. With a single-file mount, edits may not reach the container.
 - Changing the registry while a registry login is set needs a restart of
   deploy-service.
 
@@ -80,8 +82,16 @@ Docker network. Also publish the port as `127.0.0.1:8000:8000` in
 `docker-compose.yml`, otherwise callers can go around the proxy and fake an
 allowed IP.
 
-**Upgrading:** `config.yaml` has moved. Run
-`mkdir -p config && mv config.yaml config/`, then `docker compose up -d --build`.
+**Upgrading:** `config.yaml` has moved to `config/config.yaml`. In a Git checkout
+with your own edits in it:
+
+```sh
+cp config.yaml ../config.yaml.backup
+git checkout config.yaml               # drops your edits, now in the backup
+git pull
+cp ../config.yaml.backup config/config.yaml
+docker compose up -d --build
+```
 
 ## How a deploy works
 
