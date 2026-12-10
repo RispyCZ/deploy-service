@@ -5,6 +5,8 @@ reports an image push.
 
 ## Configure services
 
+Services are listed in `config/config.yaml`:
+
 ```yaml
 services:
   - name: service1                               # container name
@@ -16,13 +18,16 @@ services:
 ```
 
 A push must match the registry, repository and tag exactly. Leave the tag out to
-deploy every pushed tag. The config is read at startup, so restart after editing it.
+deploy every pushed tag. To apply an edited config, see
+[Change settings without a push](#change-settings-without-a-push).
 
 | Variable | Default | |
 |---|---|---|
 | `WEBHOOK_SECRET` | required | Secret that webhook calls must send |
 | `REGISTRY_USERNAME`, `REGISTRY_PASSWORD` | none | Registry login; all services must then use the same registry |
-| `CONFIG_PATH` | `config.yaml` (`/config.yaml` in the image) | |
+| `CONFIG_PATH` | `config.yaml` (`/config.yaml` in the image, `/config/config.yaml` with Compose) | |
+| `REDEPLOY_ALLOWED_IPS` | none: endpoint is off | IPs or CIDR ranges that may call `/-/redeploy/`, comma-separated |
+| `TRUSTED_PROXIES` | none | IPs or CIDR ranges of reverse proxies whose `X-Forwarded-For` is believed |
 | `LISTEN_ADDR` | `:8000` | |
 | `DOCKER_HOST` | local socket | |
 
@@ -43,6 +48,40 @@ az acr webhook create --registry myregistry --name deploy --actions push \
   --uri https://deploy.example.com/webhook \
   --headers "Authorization=Bearer $WEBHOOK_SECRET"
 ```
+
+## Change settings without a push
+
+Edit the service in `config/config.yaml`, then call this from an allowed IP:
+
+```sh
+curl https://deploy.example.com/-/redeploy/service1
+```
+
+This recreates `service1` with the new settings and the image it already runs.
+Nothing happens if its settings have not changed. Other edited services change on
+their next push or redeploy call.
+
+| Reply | |
+|---|---|
+| `202` | Queued; the result is in the log |
+| `403` | Your IP is not in `REDEPLOY_ALLOWED_IPS`; the log shows which IP was seen |
+| `404` | No such service in the config, or `REDEPLOY_ALLOWED_IPS` is not set |
+| `500` | The config is invalid (the reply says why); the old one stays in use |
+
+- A service that was never deployed, or whose `image` now names another
+  repository, has to wait for a push.
+- Changing the registry while a registry login is set needs a restart of
+  deploy-service.
+
+**Behind a reverse proxy**, deploy-service sees the proxy's IP instead of yours.
+Put the proxy's IP in `TRUSTED_PROXIES` and make sure it sets `X-Forwarded-For`.
+For a proxy running directly on the same host, that IP is the gateway of the
+Docker network. Also publish the port as `127.0.0.1:8000:8000` in
+`docker-compose.yml`, otherwise callers can go around the proxy and fake an
+allowed IP.
+
+**Upgrading:** `config.yaml` has moved. Run
+`mkdir -p config && mv config.yaml config/`, then `docker compose up -d --build`.
 
 ## How a deploy works
 
@@ -71,7 +110,7 @@ az acr webhook create --registry myregistry --name deploy --actions push \
 
 ```
 cmd/api/            entry point: environment variables, startup, shutdown
-internal/config/    config.yaml parsing, and matching pushes to services
-internal/server/    HTTP server and the webhook route
+internal/config/    config.yaml parsing and reloading, matching pushes to services
+internal/server/    HTTP server and the webhook and redeploy routes
 internal/deploy/    deploy queue, container replacement, Docker client
 ```
