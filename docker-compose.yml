@@ -1,0 +1,15 @@
+services:
+  deploy-service:
+    build: .
+    container_name: deploy-service
+    restart: unless-stopped
+    stop_grace_period: 2m # lets a running deploy finish
+    ports:
+      - "8000:8000"
+    environment:
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:?set it in .env}
+      REGISTRY_USERNAME: ${REGISTRY_USERNAME:-}
+      REGISTRY_PASSWORD: ${REGISTRY_PASSWORD:-}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./config.yaml:/config.yaml:ro

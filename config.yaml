@@ -1,0 +1,16 @@
+services:
+  - name: service1
+    image: myregistry.azurecr.io/service1:latest
+    ports:
+      - "8080:8080"
+    environment:
+      - ENV_VAR1=value1
+      - ENV_VAR2=value2
+
+  - name: service2
+    image: myregistry.azurecr.io/service2:latest
+    ports:
+      - "9090:9090"
+    environment:
+      - ENV_VAR3=value3
+      - ENV_VAR4=value4
