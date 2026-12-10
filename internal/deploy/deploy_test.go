@@ -279,3 +279,91 @@ func TestDeployContainerSettings(t *testing.T) {
 		}
 	})
 }
+
+// deployed returns a deployer whose web service already runs webImage.
+func deployed(t *testing.T) (*Deployer, *fakeDocker) {
+	t.Helper()
+	docker := &fakeDocker{}
+	d := &Deployer{Docker: docker, Watch: time.Second}
+	if err := d.Deploy(t.Context(), web, webImage); err != nil {
+		t.Fatal(err)
+	}
+	docker.calls, docker.pulls = nil, nil
+	return d, docker
+}
+
+func TestRedeployKeepsImageAndAppliesEnvironment(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, docker := deployed(t)
+		changed := web
+		changed.Environment = []string{"A=2"}
+		if err := d.Deploy(t.Context(), changed, ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := docker.state(); got != "web=new2:true" {
+			t.Fatalf("containers %q", got)
+		}
+		c := docker.containers[0].config
+		if c.Image != webImage || len(c.Env) != 1 || c.Env[0] != "A=2" {
+			t.Errorf("image %q, env %v", c.Image, c.Env)
+		}
+	})
+}
+
+func TestRedeployUnchangedDoesNothing(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, docker := deployed(t)
+		if err := d.Deploy(t.Context(), web, ""); err != nil {
+			t.Fatal(err)
+		}
+		if len(docker.calls) != 0 || len(docker.pulls) != 0 {
+			t.Errorf("calls %v, pulls %v", docker.calls, docker.pulls)
+		}
+	})
+}
+
+func TestRedeployStartsStoppedContainer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		d, docker := deployed(t)
+		docker.containers[0].running = false
+		if err := d.Deploy(t.Context(), web, ""); err != nil {
+			t.Fatal(err)
+		}
+		if got := docker.state(); got != "web=new2:true" {
+			t.Errorf("containers %q", got)
+		}
+		if got := docker.containers[0].config.Image; got != webImage {
+			t.Errorf("image %q", got)
+		}
+	})
+}
+
+func TestRedeployWithoutContainer(t *testing.T) {
+	docker := &fakeDocker{}
+	err := (&Deployer{Docker: docker}).Deploy(t.Context(), web, "")
+	if err == nil || !strings.Contains(err.Error(), "needs a first push") {
+		t.Errorf("err = %v", err)
+	}
+	if len(docker.pulls) != 0 {
+		t.Errorf("pulled %v", docker.pulls)
+	}
+}
+
+func TestRedeployOtherRepository(t *testing.T) {
+	for _, image := range []string{"reg.azurecr.io/other:latest", "other.azurecr.io/app:latest"} {
+		t.Run(image, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				d, docker := deployed(t)
+				moved := web
+				moved.Image = image
+				err := d.Deploy(t.Context(), moved, "")
+				if err == nil || !strings.Contains(err.Error(), "wait for a push") {
+					t.Errorf("err = %v", err)
+				}
+				if got := docker.state(); got != "web=new1:true" {
+					t.Errorf("containers %q", got)
+				}
+			})
+		})
+	}
+}

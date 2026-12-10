@@ -8,9 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/containerd/errdefs"
+	"github.com/distribution/reference"
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 
@@ -42,7 +44,8 @@ type Deployer struct {
 }
 
 // Deploy replaces the service's container with one running image. If the new
-// container does not stay up, the old one is put back.
+// container does not stay up, the old one is put back. An empty image keeps the
+// one the current container uses, to apply changed settings without a push.
 func (d *Deployer) Deploy(ctx context.Context, s config.Service, image string) error {
 	if err := d.recover(ctx, s); err != nil {
 		return fmt.Errorf("recover interrupted deploy: %w", err)
@@ -50,6 +53,11 @@ func (d *Deployer) Deploy(ctx context.Context, s config.Service, image string) e
 	old, err := d.inspectOwned(ctx, s, s.Name)
 	if err != nil {
 		return err
+	}
+	if image == "" {
+		if image, err = currentImage(s, old); err != nil {
+			return err
+		}
 	}
 	opts, err := containerOptions(s, image)
 	if err != nil {
@@ -85,6 +93,26 @@ func (d *Deployer) Deploy(ctx context.Context, s config.Service, image string) e
 		}
 	}
 	return nil
+}
+
+// currentImage returns the image old runs, unless the config has since moved
+// the service to another repository.
+func currentImage(s config.Service, old *container.InspectResponse) (string, error) {
+	if old == nil {
+		return "", errors.New("no container to take the image from; the service needs a first push")
+	}
+	ref, err := reference.ParseNormalizedNamed(old.Config.Image)
+	if err != nil {
+		return "", fmt.Errorf("image of the current container %q: %w", old.Config.Image, err)
+	}
+	host, repo, _, err := s.ImageParts()
+	if err != nil {
+		return "", err
+	}
+	if !strings.EqualFold(reference.Domain(ref), host) || reference.Path(ref) != repo {
+		return "", fmt.Errorf("current image %q is not from the configured repository; wait for a push", old.Config.Image)
+	}
+	return old.Config.Image, nil
 }
 
 // replace creates the new container before stopping the old one, to keep the
