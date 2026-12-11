@@ -1,2 +1,3 @@
 .env
 /bin/
+!/config/config.example.yaml
