@@ -1,4 +1,4 @@
-module github.com/RispyCZ/deploy-service
+module github.com/RispyCZ/octopus-cd
 
 go 1.27.4
 

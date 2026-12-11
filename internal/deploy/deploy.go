@@ -16,7 +16,7 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 
-	"github.com/RispyCZ/deploy-service/internal/config"
+	"github.com/RispyCZ/octopus-cd/internal/config"
 )
 
 const (

@@ -1,4 +1,4 @@
-# deploy-service
+# OctopusCD
 
 Redeploys Docker containers on one host when Azure Container Registry (ACR)
 reports an image push.

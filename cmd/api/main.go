@@ -13,9 +13,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/RispyCZ/deploy-service/internal/config"
-	"github.com/RispyCZ/deploy-service/internal/deploy"
-	"github.com/RispyCZ/deploy-service/internal/server"
+	"github.com/RispyCZ/octopus-cd/internal/config"
+	"github.com/RispyCZ/octopus-cd/internal/deploy"
+	"github.com/RispyCZ/octopus-cd/internal/server"
 )
 
 const (

@@ -1,7 +1,7 @@
 services:
-  deploy-service:
+  octopus-cd:
     build: .
-    container_name: deploy-service
+    container_name: octopus-cd
     restart: unless-stopped
     stop_grace_period: 2m # lets a running deploy finish
     ports:

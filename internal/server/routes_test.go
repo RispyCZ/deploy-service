@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/RispyCZ/deploy-service/internal/config"
+	"github.com/RispyCZ/octopus-cd/internal/config"
 )
 
 const testDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"

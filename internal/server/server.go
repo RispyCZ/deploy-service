@@ -6,7 +6,7 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/RispyCZ/deploy-service/internal/config"
+	"github.com/RispyCZ/octopus-cd/internal/config"
 )
 
 type Options struct {

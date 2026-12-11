@@ -14,7 +14,7 @@ import (
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 
-	"github.com/RispyCZ/deploy-service/internal/config"
+	"github.com/RispyCZ/octopus-cd/internal/config"
 )
 
 type fakeContainer struct {

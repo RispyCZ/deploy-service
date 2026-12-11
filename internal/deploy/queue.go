@@ -3,7 +3,7 @@ package deploy
 import (
 	"sync"
 
-	"github.com/RispyCZ/deploy-service/internal/config"
+	"github.com/RispyCZ/octopus-cd/internal/config"
 )
 
 // Queue runs one deploy at a time per service. While one is running only the

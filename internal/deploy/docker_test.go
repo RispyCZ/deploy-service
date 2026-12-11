@@ -5,7 +5,7 @@ import (
 
 	"github.com/moby/moby/api/pkg/authconfig"
 
-	"github.com/RispyCZ/deploy-service/internal/config"
+	"github.com/RispyCZ/octopus-cd/internal/config"
 )
 
 func TestRegistryAuth(t *testing.T) {
